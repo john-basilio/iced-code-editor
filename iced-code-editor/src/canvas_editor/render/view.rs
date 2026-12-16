@@ -22,6 +22,8 @@ use crate::canvas_editor::input::ime_requester::ImeRequester;
 use crate::canvas_editor::virtual_text::LineRun;
 use crate::canvas_editor::{CodeEditor, Message, TAB_WIDTH};
 
+use crate::config_extra::{ScrollbarConfig};
+
 /// Horizontal gap in pixels between the gutter and the code text, matching the
 /// offset the canvas text layer uses so pinned headers line up with the code.
 const CODE_TEXT_LEFT_PADDING: f32 = 5.0;
@@ -40,20 +42,51 @@ const SCROLLBAR_MARGIN: f32 = 2.0;
 const HORIZONTAL_BAR_HEIGHT: f32 = 12.0;
 
 /// The canvas editor's scrollbar: a thin pill, away from the edge.
+#[cfg(not(feature = "config-extra"))]
 fn canvas_scrollbar() -> scrollable::Scrollbar {
     scrollable::Scrollbar::new()
         .width(SCROLLBAR_WIDTH)
         .scroller_width(SCROLLER_WIDTH)
         .margin(SCROLLBAR_MARGIN)
 }
+#[cfg(feature = "config-extra")]
+fn canvas_scrollbar(config: &ScrollbarConfig) -> scrollable::Scrollbar {
+    scrollable::Scrollbar::new()
+        .width(config.scrollbar_width)
+        .scroller_width(config.scroller_width)
+        .margin(config.scrollbar_margin)
+}
 
 /// How opaque the scroller is: faint with the mouse away from the editor,
 /// plain over it, solid over the scrollbar or while dragging it. Returns the
 /// (vertical, horizontal) factors.
+#[cfg(not(feature = "config-extra"))]
 fn scroller_alpha(status: scrollable::Status) -> (f32, f32) {
     let pick = |on_bar: bool| if on_bar { 1.0 / 0.6 } else { 1.0 };
     match status {
         scrollable::Status::Active { .. } => (0.6, 0.6),
+        scrollable::Status::Hovered {
+            is_vertical_scrollbar_hovered: v,
+            is_horizontal_scrollbar_hovered: h,
+            ..
+        } => (pick(v), pick(h)),
+        scrollable::Status::Dragged {
+            is_vertical_scrollbar_dragged: v,
+            is_horizontal_scrollbar_dragged: h,
+            ..
+        } => (pick(v), pick(h)),
+    }
+}
+#[cfg(feature = "config-extra")]
+fn scroller_alpha(status: scrollable::Status, config: &ScrollbarConfig) -> (f32, f32) {
+    let pick = |on_bar: bool| 
+        if on_bar { 
+            config.hovered_alpha_multiplier    
+        } else { 1.0 };
+    let active = config.active_alpha_multiplier;
+    
+    match status {
+        scrollable::Status::Active { .. } => (active, active),
         scrollable::Status::Hovered {
             is_vertical_scrollbar_hovered: v,
             is_horizontal_scrollbar_hovered: h,
@@ -74,13 +107,23 @@ fn canvas_scrollbar_style(
     scrollbar_bg: Color,
     scroller_color: Color,
     status: scrollable::Status,
+    #[cfg(feature = "config-extra")]
+    config: &ScrollbarConfig
 ) -> scrollable::Style {
-    let (v, h) = scroller_alpha(status);
+    let (v, h) = scroller_alpha(
+        status,
+        #[cfg(feature = "config-extra")]
+        config);
     let scale =
         |a: f32| Color { a: (scroller_color.a * a).min(1.0), ..scroller_color };
     // A radius larger than the scroller: the renderer caps it at half the
     // side, so the ends are round.
+    #[cfg(not(feature = "config-extra"))]
     let pill = SCROLLBAR_WIDTH * 10.0;
+
+    #[cfg(feature = "config-extra")]
+    let pill = config.scroller_radius * 10.0;
+
     scrollable::Style {
         container: container::Style {
             background: Some(Background::Color(Color::TRANSPARENT)),
@@ -107,9 +150,13 @@ impl CodeEditor {
     ) -> impl Fn(&iced::Theme, scrollable::Status) -> scrollable::Style {
         let scrollbar_bg = self.style.scrollbar_background;
         let scroller_color = self.style.scroller_color;
+        #[cfg(feature = "config-extra")]
+        let scroll_config = &self.config_extra.scrollbar;
 
         move |_theme, status| {
-            canvas_scrollbar_style(scrollbar_bg, scroller_color, status)
+            canvas_scrollbar_style(scrollbar_bg, scroller_color, status, 
+                #[cfg(feature = "config-extra")]
+                scroll_config)
         }
     }
 
@@ -134,7 +181,12 @@ impl CodeEditor {
             .id(self.scrollable_id.clone())
             .width(Length::Fill)
             .height(Length::Fill)
-            .direction(scrollable::Direction::Vertical(canvas_scrollbar()))
+            .direction(scrollable::Direction::Vertical(
+                #[cfg(not(feature = "config-extra"))]
+                { canvas_scrollbar() },
+                #[cfg(feature = "config-extra")]
+                { canvas_scrollbar(&self.config_extra.scrollbar) }
+            ))
             .on_scroll(Message::Scrolled)
             .style(self.create_scrollable_style())
     }
@@ -177,16 +229,31 @@ impl CodeEditor {
         let scrollbar_bg = self.style.scrollbar_background;
         let scroller_color = self.style.scroller_color;
 
+        #[cfg(feature = "config-extra")]
+        let scroll_config = self.config_extra.scrollbar;
+
         let h_scrollable = Scrollable::new(
             Space::new().width(Length::Fixed(max_content_width)).height(0.0),
         )
         .id(self.horizontal_scrollable_id.clone())
         .width(Length::Fill)
-        .height(Length::Fixed(HORIZONTAL_BAR_HEIGHT))
-        .direction(scrollable::Direction::Horizontal(canvas_scrollbar()))
+        .height(Length::Fixed(
+            #[cfg(not(feature = "config-extra"))]
+            {HORIZONTAL_BAR_HEIGHT},
+            #[cfg(feature = "config-extra")]
+            {scroll_config.horizontal_bar_height}
+        ))
+        .direction(scrollable::Direction::Horizontal(
+            #[cfg(not(feature = "config-extra"))]
+            { canvas_scrollbar() },
+            #[cfg(feature = "config-extra")]
+            { canvas_scrollbar(&self.config_extra.scrollbar) }
+        ))
         .on_scroll(Message::HorizontalScrolled)
         .style(move |_theme, status| {
-            canvas_scrollbar_style(scrollbar_bg, scroller_color, status)
+            canvas_scrollbar_style(scrollbar_bg, scroller_color, status, 
+                #[cfg(feature = "config-extra")]
+                &scroll_config)
         });
 
         Some(h_scrollable.into())
@@ -662,8 +729,15 @@ impl CodeEditor {
                 .set(offset.min((width - size.width).max(0.0)));
             self.create_horizontal_scrollbar(width)
         };
+
+        #[cfg(not(feature = "config-extra"))]
+        let horizontal_bar_height = HORIZONTAL_BAR_HEIGHT;
+
+        #[cfg(feature = "config-extra")]
+        let horizontal_bar_height = self.config_extra.scrollbar.horizontal_bar_height;
+        
         let height = if horizontal.is_some() {
-            (size.height - HORIZONTAL_BAR_HEIGHT).max(0.0)
+            (size.height - horizontal_bar_height).max(0.0)
         } else {
             size.height
         };
@@ -805,7 +879,9 @@ pub(crate) fn scrollable_rail(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::ConfigExtra;
+
+use super::*;
 
     #[test]
     fn ime_uses_canvas_preedit_without_a_duplicate_runtime_overlay()
@@ -1166,7 +1242,13 @@ mod tests {
             is_horizontal_scrollbar_disabled: false,
             is_vertical_scrollbar_disabled: false,
         };
-        let style = canvas_scrollbar_style(bg, scroller, active);
+
+        #[cfg(feature = "config-extra")]
+        let scroll_config = ConfigExtra::default();
+
+        let style = canvas_scrollbar_style(bg, scroller, active,
+            #[cfg(feature = "config-extra")]
+             &scroll_config.scrollbar);
 
         assert_eq!(
             style.container.background,
@@ -1181,7 +1263,13 @@ mod tests {
     fn test_canvas_scroller_is_faint_away_and_solid_on_the_bar() {
         let bg = Color::TRANSPARENT;
         let scroller = Color::from_rgba(0.4, 0.5, 0.6, 0.6);
-        let alpha = |status| match canvas_scrollbar_style(bg, scroller, status)
+
+        #[cfg(feature = "config-extra")]
+        let scroll_config = ConfigExtra::default();
+
+        let alpha = |status| match canvas_scrollbar_style(bg, scroller, status,
+            #[cfg(feature = "config-extra")]
+             &scroll_config.scrollbar)
             .vertical_rail
             .scroller
             .background
