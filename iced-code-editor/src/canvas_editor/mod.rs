@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
+#[cfg(feature = "config-extra")]
+use crate::config_extra::ConfigExtra;
 use crate::buffer::TextBuffer;
 use crate::i18n::Translations;
 use crate::theme::Style;
@@ -389,6 +391,10 @@ pub struct CodeEditor {
     /// Together with `pre_edit_line`, this bounds the portion of the visual-line
     /// cache that must be rebuilt after a localized edit.
     pub(crate) pre_edit_last_line: usize,
+    /// Extends styling options for the [`CodeEditor`].
+    /// Provided by crate feature `config-extra`.
+    #[cfg(feature = "config-extra")]
+    pub(crate) config_extra: ConfigExtra, 
 }
 
 /// Messages emitted by the code editor
@@ -842,6 +848,8 @@ impl CodeEditor {
             bracket_depth_cache: RefCell::new(BracketDepthCache::new()),
             pre_edit_line: 0,
             pre_edit_last_line: 0,
+            #[cfg(feature = "config-extra")]
+            config_extra: ConfigExtra::default(),
         };
 
         // Perform initial character dimension calculation
@@ -966,6 +974,20 @@ impl CodeEditor {
     pub(crate) fn reset_cursor_blink(&mut self) {
         self.last_blink = Instant::now();
         self.cursor_visible = true;
+    }
+
+    #[must_use]
+    /// Apply the styling config.
+    /// 
+    /// Sample usage:
+    /// ```
+    /// Self {
+    ///     editor: CodeEditor::new("", "rust").with_config(ConfigExtra::default()),
+    /// }
+    /// ```
+    pub fn with_config(mut self, config: ConfigExtra) -> Self {
+        self.config_extra = config;
+        self
     }
 }
 

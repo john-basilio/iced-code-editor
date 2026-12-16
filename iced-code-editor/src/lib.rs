@@ -283,3 +283,7 @@ pub use canvas_editor::lsp::process::config::{
 pub use canvas_editor::lsp::process::overlay::{
     LspCompletion, LspOverlayMessage, LspOverlayState, view_lsp_overlay,
 };
+
+mod config_extra;
+#[cfg(feature = "config-extra")]
+pub use config_extra::ConfigExtra;

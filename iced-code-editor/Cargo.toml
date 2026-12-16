@@ -17,6 +17,8 @@ lsp-process = ["dep:serde_json"]
 two-face = ["dep:two-face"]
 # Exposes internal hot-path functions for the criterion benchmark harness.
 bench = []
+# Extends customization options for the majority of `CodeEditor`'s parts.
+config-extra = [] 
 
 [dependencies]
 regex = "1"
